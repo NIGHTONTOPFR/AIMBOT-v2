@@ -1,0 +1,488 @@
+-- Roblox LocalScript (Execute via Exploit Executor like Synapse/Krnl)
+-- Aimbot with Lock On + Player Blacklist Menu (SMOOTHNESS REMOVED - INSTANT HARD SNAP LOCK)
+-- Press INSERT to toggle menu
+-- FIX: Menu agora aparece no canto superior esquerdo (MENOR)
+-- MOD: Distância ILIMITADA - pega o player MAIS PRÓXIMO em QUALQUER distância (ignora tela e limite de 50 studs)
+-- NOVO: Botão fechar minimiza para "menu" pequeno no lugar (clique para reabrir)
+-- FIX PRINCIPAL: Lock On NÃO desativa mais ao fechar/minimizar o menu! Permanece ativo independentemente da visibilidade do menu.
+-- ADICIONAL: Lista de players fecha ao minimizar.
+-- MELHORIA TOTAL LOCK: Câmera TOTALMENTE PRESA no alvo! Não mexe mais com mouse/WASD (Scriptable + Mouse LockCenter + Follow Player Position)
+-- Câmera segue posição do player local mas DIREÇÃO travada 100% no HEAD do alvo mais próximo!
+-- BUGFIX TOTAL: 
+--   * Desativar Lock On -> Câmera NÃO fica parada/congelada (seta Subject + CFrame restaurado + Custom/Default)
+--   * Ativar Lock On -> NENHUM ZOOM! Posição/rotação/FOV exatos preservados (set inicial imediato + relativeOffset)
+--   * Funciona perfeitamente em First-Person, Third-Person zoomed in/out!
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- Variables
+local ScreenGui = nil
+local MainFrame = nil
+local MiniFrame = nil
+local LockOnToggle = false
+local LockConnection = nil
+local Blacklist = {}
+local PlayersFrame = nil
+local IsDragging = false
+local DragStart = nil
+local StartPos = nil
+local relativeOffset = nil  -- Offset relativo da câmera (preserva zoom/posição/rotação atual EXATA)
+
+-- Modern UI Colors (Dark Neon Theme)
+local Colors = {
+    Background = Color3.fromRGB(20, 20, 25),
+    Secondary = Color3.fromRGB(30, 30, 35),
+    Accent = Color3.fromRGB(0, 162, 255),
+    AccentGlow = Color3.fromRGB(100, 200, 255),
+    Text = Color3.fromRGB(255, 255, 255),
+    TextDark = Color3.fromRGB(200, 200, 200),
+    Success = Color3.fromRGB(0, 255, 100),
+    Error = Color3.fromRGB(255, 100, 100)
+}
+
+-- Create ScreenGui
+local function CreateGui()
+    ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = "AimbotMenu"
+    ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+    ScreenGui.ResetOnSpawn = false
+
+    -- Main Frame - MENU MENOR - posicionado no canto superior esquerdo
+    MainFrame = Instance.new("Frame")
+    MainFrame.Size = UDim2.new(0, 280, 0, 320)
+    MainFrame.Position = UDim2.new(0, 20, 0, 20)
+    MainFrame.BackgroundColor3 = Colors.Background
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Parent = ScreenGui
+
+    local MainCorner = Instance.new("UICorner")
+    MainCorner.CornerRadius = UDim.new(0, 12)
+    MainCorner.Parent = MainFrame
+
+    local Grad = Instance.new("UIGradient")
+    Grad.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Colors.Background),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(10, 10, 15))
+    }
+    Grad.Rotation = 45
+    Grad.Parent = MainFrame
+
+    local Stroke = Instance.new("UIStroke")
+    Stroke.Color = Colors.Accent
+    Stroke.Thickness = 2
+    Stroke.Transparency = 0.5
+    Stroke.Parent = MainFrame
+
+    local GlowStroke = Instance.new("UIStroke")
+    GlowStroke.Color = Colors.AccentGlow
+    GlowStroke.Thickness = 4
+    GlowStroke.Transparency = 0.8
+    GlowStroke.Parent = MainFrame
+
+    -- Title Bar
+    local TitleBar = Instance.new("Frame")
+    TitleBar.Size = UDim2.new(1, 0, 0, 40)
+    TitleBar.BackgroundColor3 = Colors.Secondary
+    TitleBar.BorderSizePixel = 0
+    TitleBar.Parent = MainFrame
+
+    local TitleCorner = Instance.new("UICorner")
+    TitleCorner.CornerRadius = UDim.new(0, 12)
+    TitleCorner.Parent = TitleBar
+
+    local TitleGrad = Instance.new("UIGradient")
+    TitleGrad.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Colors.Secondary),
+        ColorSequenceKeypoint.new(1, Colors.Background)
+    }
+    TitleGrad.Parent = TitleBar
+
+    local TitleLabel = Instance.new("TextLabel")
+    TitleLabel.Size = UDim2.new(1, -40, 1, 0)
+    TitleLabel.Position = UDim2.new(0, 10, 0, 0)
+    TitleLabel.BackgroundTransparency = 1
+    TitleLabel.Text = "Aimbot Lock On (HARD SNAP TOTAL LOCK - BUGS FIXADOS!)"
+    TitleLabel.TextColor3 = Colors.Text
+    TitleLabel.TextScaled = true
+    TitleLabel.Font = Enum.Font.GothamBold
+    TitleLabel.Parent = TitleBar
+
+    -- Close Button (agora minimiza)
+    local CloseBtn = Instance.new("TextButton")
+    CloseBtn.Size = UDim2.new(0, 30, 0, 30)
+    CloseBtn.Position = UDim2.new(1, -35, 0, 5)
+    CloseBtn.BackgroundColor3 = Colors.Error
+    CloseBtn.Text = "✕"
+    CloseBtn.TextColor3 = Colors.Text
+    CloseBtn.TextScaled = true
+    CloseBtn.Font = Enum.Font.GothamBold
+    CloseBtn.BorderSizePixel = 0
+    CloseBtn.Parent = TitleBar
+
+    local CloseCorner = Instance.new("UICorner")
+    CloseCorner.CornerRadius = UDim.new(0, 8)
+    CloseCorner.Parent = CloseBtn
+
+    -- Lock On Toggle Section (ajustado para menu menor)
+    local LockSection = Instance.new("Frame")
+    LockSection.Size = UDim2.new(1, -20, 0, 55)
+    LockSection.Position = UDim2.new(0, 10, 0, 50)
+    LockSection.BackgroundColor3 = Colors.Secondary
+    LockSection.BorderSizePixel = 0
+    LockSection.Parent = MainFrame
+
+    local LockCorner = Instance.new("UICorner")
+    LockCorner.CornerRadius = UDim.new(0, 10)
+    LockCorner.Parent = LockSection
+
+    local LockLabel = Instance.new("TextLabel")
+    LockLabel.Size = UDim2.new(0.65, 0, 0.5, 0)
+    LockLabel.Position = UDim2.new(0, 15, 0, 5)
+    LockLabel.BackgroundTransparency = 1
+    LockLabel.Text = "Lock On (Total Preso - Mouse Bloqueado - Zoom OK)"
+    LockLabel.TextColor3 = Colors.Text
+    LockLabel.TextScaled = true
+    LockLabel.Font = Enum.Font.GothamSemibold
+    LockLabel.Parent = LockSection
+
+    local ToggleBtn = Instance.new("TextButton")
+    ToggleBtn.Size = UDim2.new(0, 45, 0, 28)
+    ToggleBtn.Position = UDim2.new(1, -55, 0.25, 0)
+    ToggleBtn.BackgroundColor3 = Colors.Error
+    ToggleBtn.Text = "OFF"
+    ToggleBtn.TextColor3 = Colors.Text
+    ToggleBtn.TextScaled = true
+    ToggleBtn.Font = Enum.Font.GothamBold
+    ToggleBtn.BorderSizePixel = 0
+    ToggleBtn.Parent = LockSection
+
+    local ToggleCorner = Instance.new("UICorner")
+    ToggleCorner.CornerRadius = UDim.new(0, 8)
+    ToggleCorner.Parent = ToggleBtn
+
+    -- Players Button (ajustado)
+    local PlayersBtn = Instance.new("TextButton")
+    PlayersBtn.Size = UDim2.new(1, -20, 0, 45)
+    PlayersBtn.Position = UDim2.new(0, 10, 0, 115)
+    PlayersBtn.BackgroundColor3 = Colors.Secondary
+    PlayersBtn.Text = "📋 Players List (Blacklist)"
+    PlayersBtn.TextColor3 = Colors.Text
+    PlayersBtn.TextScaled = true
+    PlayersBtn.Font = Enum.Font.GothamSemibold
+    PlayersBtn.BorderSizePixel = 0
+    PlayersBtn.Parent = MainFrame
+
+    local PlayersCorner = Instance.new("UICorner")
+    PlayersCorner.CornerRadius = UDim.new(0, 10)
+    PlayersCorner.Parent = PlayersBtn
+
+    -- Players List Frame (menor)
+    PlayersFrame = Instance.new("ScrollingFrame")
+    PlayersFrame.Size = UDim2.new(1, -20, 0, 160)
+    PlayersFrame.Position = UDim2.new(0, 10, 0, 170)
+    PlayersFrame.BackgroundColor3 = Colors.Background
+    PlayersFrame.BorderSizePixel = 0
+    PlayersFrame.ScrollBarThickness = 6
+    PlayersFrame.ScrollBarImageColor3 = Colors.Accent
+    PlayersFrame.Visible = false
+    PlayersFrame.Parent = MainFrame
+
+    local PlayersListCorner = Instance.new("UICorner")
+    PlayersListCorner.CornerRadius = UDim.new(0, 10)
+    PlayersListCorner.Parent = PlayersFrame
+
+    -- Mini Menu Button (aparece ao fechar)
+    MiniFrame = Instance.new("TextButton")
+    MiniFrame.Name = "MenuMini"
+    MiniFrame.Size = UDim2.new(0, 70, 0, 35)
+    MiniFrame.Position = MainFrame.Position
+    MiniFrame.BackgroundColor3 = Colors.Secondary
+    MiniFrame.Text = "menu"
+    MiniFrame.TextColor3 = Colors.Text
+    MiniFrame.TextScaled = true
+    MiniFrame.Font = Enum.Font.GothamBold
+    MiniFrame.BorderSizePixel = 0
+    MiniFrame.Visible = false
+    MiniFrame.Parent = ScreenGui
+
+    local MiniCorner = Instance.new("UICorner")
+    MiniCorner.CornerRadius = UDim.new(0, 8)
+    MiniCorner.Parent = MiniFrame
+
+    local MiniGrad = Instance.new("UIGradient")
+    MiniGrad.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Colors.Secondary),
+        ColorSequenceKeypoint.new(1, Colors.Background)
+    }
+    MiniGrad.Rotation = 45
+    MiniGrad.Parent = MiniFrame
+
+    local MiniStroke = Instance.new("UIStroke")
+    MiniStroke.Color = Colors.Accent
+    MiniStroke.Thickness = 1.5
+    MiniStroke.Transparency = 0.3
+    MiniStroke.Parent = MiniFrame
+
+    -- Draggable (MainFrame)
+    TitleBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            IsDragging = true
+            DragStart = input.Position
+            StartPos = MainFrame.Position
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if IsDragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local Delta = input.Position - DragStart
+            MainFrame.Position = UDim2.new(StartPos.X.Scale, StartPos.X.Offset + Delta.X, StartPos.Y.Scale, StartPos.Y.Offset + Delta.Y)
+            if MiniFrame.Visible then
+                MiniFrame.Position = MainFrame.Position
+            end
+        end
+    end)
+
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            IsDragging = false
+        end
+    end)
+
+    -- Toggle Lock On (FIX TOTAL: Ordem mudada + Stop usa relativeOffset antes de nil)
+    local function ToggleLock()
+        LockOnToggle = not LockOnToggle
+        if LockOnToggle then
+            ToggleBtn.BackgroundColor3 = Colors.Success
+            ToggleBtn.Text = "ON"
+            -- Captura offset atual da câmera para preservar zoom/posição/rotação EXATA
+            local myChar = LocalPlayer.Character
+            if myChar and myChar:FindFirstChild("HumanoidRootPart") then
+                relativeOffset = myChar.HumanoidRootPart.CFrame:ToObjectSpace(Camera.CFrame)
+            else
+                relativeOffset = CFrame.new(1.8, 1.8, -8)  -- Fallback para over-shoulder
+            end
+            StartLockOn()
+        else
+            ToggleBtn.BackgroundColor3 = Colors.Error
+            ToggleBtn.Text = "OFF"
+            -- StopLockOn() ANTES de nil para usar relativeOffset e restaurar CFrame exato!
+            StopLockOn()
+            relativeOffset = nil
+        end
+    end
+
+    ToggleBtn.MouseButton1Click:Connect(ToggleLock)
+
+    -- Players List Toggle
+    PlayersBtn.MouseButton1Click:Connect(function()
+        PlayersFrame.Visible = not PlayersFrame.Visible
+        if PlayersFrame.Visible then
+            UpdatePlayersList()
+        end
+    end)
+
+    -- Close Button (MINIMIZA para MiniFrame - SEM parar Lock On)
+    CloseBtn.MouseButton1Click:Connect(function()
+        PlayersFrame.Visible = false  -- Fecha lista ao minimizar
+        MainFrame.Visible = false
+        MiniFrame.Visible = true
+        MiniFrame.Position = MainFrame.Position
+    end)
+
+    -- MiniFrame Click (reabre MainFrame)
+    MiniFrame.MouseButton1Click:Connect(function()
+        MiniFrame.Visible = false
+        MainFrame.Visible = true
+        MainFrame.Position = MiniFrame.Position
+    end)
+
+    -- Keybind: Insert to toggle (agora gerencia MiniFrame também - SEM parar Lock On)
+    UserInputService.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if input.KeyCode == Enum.KeyCode.Insert then
+            if MainFrame.Visible then
+                PlayersFrame.Visible = false  -- Fecha lista ao minimizar
+                MainFrame.Visible = false
+                MiniFrame.Visible = true
+                MiniFrame.Position = MainFrame.Position
+            else
+                MiniFrame.Visible = false
+                MainFrame.Visible = true
+                MainFrame.Position = MiniFrame.Position
+            end
+        end
+    end)
+
+    MainFrame.Visible = true
+end
+
+-- Update Players List (ajustado para tamanho menor)
+function UpdatePlayersList()
+    for _, child in PlayersFrame:GetChildren() do
+        if child:IsA("Frame") or child:IsA("TextLabel") then  -- Limpa melhor
+            child:Destroy()
+        end
+    end
+
+    local yPos = 0
+    for _, player in Players:GetPlayers() do
+        if player ~= LocalPlayer then
+            local PlayerFrame = Instance.new("Frame")
+            PlayerFrame.Size = UDim2.new(1, -10, 0, 35)
+            PlayerFrame.Position = UDim2.new(0, 5, 0, yPos)
+            PlayerFrame.BackgroundColor3 = Colors.Secondary
+            PlayerFrame.Parent = PlayersFrame
+
+            local PFCorner = Instance.new("UICorner")
+            PFCorner.CornerRadius = UDim.new(0, 8)
+            PFCorner.Parent = PlayerFrame
+
+            local PlayerName = Instance.new("TextLabel")
+            PlayerName.Size = UDim2.new(0.75, 0, 1, 0)
+            PlayerName.BackgroundTransparency = 1
+            PlayerName.Text = player.Name .. (player.Team and " ("..tostring(player.Team.Name)..")" or "")
+            PlayerName.TextColor3 = Colors.Text
+            PlayerName.TextXAlignment = Enum.TextXAlignment.Left
+            PlayerName.TextScaled = true
+            PlayerName.Font = Enum.Font.Gotham
+            PlayerName.Position = UDim2.new(0, 10, 0, 0)
+            PlayerName.Parent = PlayerFrame
+
+            local BlackBtn = Instance.new("TextButton")
+            BlackBtn.Size = UDim2.new(0, 28, 0, 28)
+            BlackBtn.Position = UDim2.new(1, -35, 0.5, -14)
+            BlackBtn.BackgroundColor3 = Blacklist[player] and Colors.Success or Colors.Error
+            BlackBtn.Text = Blacklist[player] and "✓" or "✗"
+            BlackBtn.TextColor3 = Colors.Text
+            BlackBtn.TextScaled = true
+            BlackBtn.Font = Enum.Font.GothamBold
+            BlackBtn.Parent = PlayerFrame
+
+            local BlackCorner = Instance.new("UICorner")
+            BlackCorner.CornerRadius = UDim.new(0, 6)
+            BlackCorner.Parent = BlackBtn
+
+            BlackBtn.MouseButton1Click:Connect(function()
+                Blacklist[player] = not Blacklist[player]
+                BlackBtn.BackgroundColor3 = Blacklist[player] and Colors.Success or Colors.Error
+                BlackBtn.Text = Blacklist[player] and "✓" or "✗"
+            end)
+
+            yPos = yPos + 40
+        end
+    end
+
+    PlayersFrame.CanvasSize = UDim2.new(0, 0, 0, math.max(yPos, 160))
+end
+
+-- FUNÇÃO para encontrar closest player (reutilizável)
+local function FindClosestPlayer(myPos)
+    local closestPlayer = nil
+    local closestDistance = math.huge
+    for _, player in Players:GetPlayers() do
+        if player ~= LocalPlayer and not Blacklist[player] then
+            local char = player.Character
+            if char and char:FindFirstChild("Head") and char:FindFirstChild("HumanoidRootPart") then
+                local head = char.Head
+                local root = char.HumanoidRootPart
+                local humanoid = char:FindFirstChild("Humanoid")
+                
+                if humanoid and humanoid.Health <= 0 then continue end
+
+                local distance = (myPos - root.Position).Magnitude
+                if distance < closestDistance then
+                    closestDistance = distance
+                    closestPlayer = player
+                end
+            end
+        end
+    end
+    return closestPlayer
+end
+
+-- Aimbot Lock On (HARD SNAP TOTAL LOCK - COM FIXES DE ZOOM/FROZEN!)
+function StartLockOn()
+    StopLockOn()
+
+    -- TOTAL LOCK: Configurações para câmera imutável
+    Camera.CameraType = Enum.CameraType.Scriptable
+    UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+    UserInputService.MouseIconEnabled = false
+
+    -- FIX ZOOM: Set inicial IMEDIATO (sem delay de frame) usando relativeOffset + closest
+    local myChar = LocalPlayer.Character
+    if myChar and myChar:FindFirstChild("HumanoidRootPart") and relativeOffset then
+        local myRoot = myChar.HumanoidRootPart
+        local myPos = myRoot.Position
+        local closestPlayer = FindClosestPlayer(myPos)
+        local cameraOffsetCFrame = myRoot.CFrame * relativeOffset
+        local cameraPos = cameraOffsetCFrame.Position
+
+        if closestPlayer and closestPlayer.Character and closestPlayer.Character:FindFirstChild("Head") then
+            local targetHead = closestPlayer.Character.Head.Position
+            Camera.CFrame = CFrame.lookAt(cameraPos, targetHead)
+        else
+            -- Sem alvo: preserva CFrame original exato
+            Camera.CFrame = cameraOffsetCFrame
+        end
+    end
+
+    LockConnection = RunService.RenderStepped:Connect(function()
+        if not LockOnToggle then return end
+
+        local myChar = LocalPlayer.Character
+        if not myChar or not myChar:FindFirstChild("HumanoidRootPart") or not relativeOffset then return end
+
+        local myRoot = myChar.HumanoidRootPart
+        local myPos = myRoot.Position
+
+        -- Usa offset relativo capturado para preservar zoom/posição exata
+        local cameraOffsetCFrame = myRoot.CFrame * relativeOffset
+        local cameraPos = cameraOffsetCFrame.Position
+
+        local closestPlayer = FindClosestPlayer(myPos)
+
+        if closestPlayer and closestPlayer.Character and closestPlayer.Character:FindFirstChild("Head") then
+            local targetHead = closestPlayer.Character.Head.Position
+            -- SNAP TOTAL: Preserva posição/zoom mas trava direção NO HEAD
+            Camera.CFrame = CFrame.lookAt(cameraPos, targetHead)
+        else
+            -- Sem alvo: mantém posição relativa (sem snap)
+            Camera.CFrame = cameraOffsetCFrame
+        end
+    end)
+end
+
+function StopLockOn()
+    if LockConnection then
+        LockConnection:Disconnect()
+        LockConnection = nil
+    end
+    
+    -- FIX FROZEN: Restaura CFrame EXATO de quando ativou (preserva zoom/posição/rotação inicial)
+    local myChar = LocalPlayer.Character
+    if myChar and myChar:FindFirstChild("HumanoidRootPart") and relativeOffset then
+        Camera.CFrame = myChar.HumanoidRootPart.CFrame * relativeOffset
+    end
+    
+    -- FIX FROZEN: Seta Subject explicitamente + Custom/Default (sem depender de originais)
+    if myChar then
+        local humanoid = myChar:FindFirstChildOfClass("Humanoid")
+        if humanoid then
+            Camera.CameraSubject = humanoid
+        end
+    end
+    
+    Camera.CameraType = Enum.CameraType.Custom
+    UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+    UserInputService.MouseIconEnabled = true
+end
+
+-- Initialize
+CreateGui()
+print("Aimbot Lock On (HARD SNAP TOTAL LOCK - ZOOM/FP/TP PRESERVADO + BUGS FIXADOS!) carregado! Menu MENOR no canto superior esquerdo. Lock On permanece ATIVO ao fechar/minimizar. Pressione INSERT ou clique 'menu' para abrir/fechar. Mouse BLOQUEADO + Offset relativo = ZOOM/FROZEN OK!")
